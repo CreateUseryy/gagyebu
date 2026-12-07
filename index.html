@@ -61,13 +61,23 @@
   .legend div { display:flex; align-items:center; gap:6px; font-size:12px; margin:3px 0; }
   .legend span.sw { width:11px; height:11px; border-radius:3px; display:inline-block; }
   .empty { color:#999; text-align:center; padding:24px; }
-  .set-grid { display:grid; grid-template-columns:1fr 1.3fr 1fr; gap:14px; }
+  .set-grid { display:grid; grid-template-columns:1fr 1fr; gap:14px; }
+  .elist, .flist { margin-top:10px; }
+  .erow { display:grid; grid-template-columns:minmax(120px,240px) 160px auto; justify-content:start; gap:6px; margin:4px 0; align-items:center; }
+  .frow { display:grid; grid-template-columns:1.3fr 1fr 110px 108px 1fr 140px auto; gap:6px; margin:5px 0; align-items:center; }
+  .erow input, .erow select, .frow input, .frow select { width:100%; min-width:0; }
+  .lhead { color:#777; font-size:12px; margin-top:10px; }
+  .lhead.erow, .lhead.frow { margin:10px 0 0; }
+  .badge { display:inline-block; font-size:11px; padding:1px 6px; border-radius:9px; background:#E8EEF8; color:var(--main); margin-left:4px; }
+  .pending { margin-top:10px; font-size:12px; color:#666; background:#F7F9FC; border:1px dashed var(--line); border-radius:8px; padding:8px 10px; }
   .hint { color:#777; font-size:12px; line-height:1.6; }
   .row-btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
   @media (max-width:860px) {
     .cards { grid-template-columns:repeat(2,1fr); }
     .form { grid-template-columns:1fr 1fr; }
     .grid2, .set-grid { grid-template-columns:1fr; }
+    .frow { grid-template-columns:1fr 1fr; }
+    .lhead.frow { display:none; }
     .bars .row { grid-template-columns:80px 1fr; }
     .bars .row .t { grid-column:1 / -1; text-align:right; }
   }
@@ -117,6 +127,7 @@
       <div class="panel">
         <h2>거래 내역</h2>
         <div class="scroll"><table id="txTable"></table></div>
+        <div id="txPending"></div>
       </div>
       <div class="panel">
         <h2>카테고리별 예산 사용</h2>
@@ -138,14 +149,25 @@
     <!-- 설정 -->
     <section id="tab-settings" class="hidden">
       <div class="panel">
-        <h2>카테고리 · 예산 · 결제수단</h2>
+        <h2>지출 카테고리 · 월 예산</h2>
+        <div class="hint">월 예산은 자동으로 빠지는 돈이 아니라, 실제 입력한 지출과 비교하는 기준이에요. 예산이 없으면 비워 두세요.</div>
+        <div class="elist" id="sExpList"></div>
+        <div class="row-btns"><button class="ghost" id="sExpAdd">+ 카테고리 추가</button><button class="sSave">설정 저장</button></div>
+      </div>
+      <div class="panel">
+        <h2>고정지출 (매달 자동 입력)</h2>
+        <div class="hint">관리비·통신비·보험료처럼 매달 나가는 돈을 등록하면, 매달 지정한 날짜가 되면 [월별] 거래 내역에 자동으로 들어가요.<br>
+          자동으로 들어간 내역은 그 달만 수정·삭제할 수 있고, 금액이 바뀌면 여기서 고치면 다음 달부터 적용돼요.</div>
+        <div class="flist" id="sFixList"></div>
+        <div class="row-btns"><button class="ghost" id="sFixAdd">+ 고정지출 추가</button><button class="sSave">설정 저장</button></div>
+      </div>
+      <div class="panel">
+        <h2>수입 카테고리 · 결제수단</h2>
         <div class="set-grid">
           <div><div class="hint">수입 카테고리 (한 줄에 하나)</div><textarea id="sInc"></textarea></div>
-          <div><div class="hint">지출 카테고리, 월 예산 (예: 식비,400000)</div><textarea id="sExp"></textarea></div>
           <div><div class="hint">결제수단 (선택 사항, 한 줄에 하나)</div><textarea id="sPay" placeholder="비워 두면 결제수단 없이 입력해요.&#10;예)&#10;현금&#10;신용카드&#10;체크카드"></textarea></div>
         </div>
-        <div class="hint" style="margin-top:6px">※ 월 예산은 자동으로 빠지는 돈이 아니라, 실제 입력한 지출과 비교하는 기준이에요. 고정 지출(관리비·통신비 등)도 매달 [월별]에 입력해 주세요.</div>
-        <div class="row-btns"><button id="sSave">설정 저장</button></div>
+        <div class="row-btns"><button class="sSave">설정 저장</button></div>
       </div>
       <div class="panel">
         <h2>데이터 백업 · 내보내기</h2>
@@ -289,10 +311,43 @@ const PALETTE = ["#2F5597","#C55A11","#548235","#7030A0","#BF9000","#1F9E89","#D
 
 let DB, curY, curM, editingId = null;
 function defaultData() {
-  return { settings: { incomeCats: [...DEF_INC], expenseCats: DEF_EXP.map(([name, budget]) => ({ name, budget })), payments: [...DEF_PAY] }, tx: [] };
+  return { settings: { incomeCats: [...DEF_INC], expenseCats: DEF_EXP.map(([name, budget]) => ({ name, budget })), payments: [...DEF_PAY] }, tx: [], fixed: [], fixedDone: [] };
 }
 function validData(d) { return d && d.settings && Array.isArray(d.settings.incomeCats) && Array.isArray(d.settings.expenseCats) && Array.isArray(d.settings.payments) && Array.isArray(d.tx); }
-function loadDB() { try { DB = JSON.parse(localStorage.getItem(LS_DATA)); } catch (e) { DB = null; } if (!validData(DB)) DB = defaultData(); }
+function cleanFixed(arr) {
+  return (Array.isArray(arr) ? arr : []).filter(f => f && f.name && +f.amount > 0 && /^\d{4}-\d{2}$/.test(f.start))
+    .map(f => ({ id: String(f.id || Math.random().toString(36).slice(2, 9)), name: String(f.name), cat: String(f.cat || ""), amount: Math.round(+f.amount),
+      day: Math.min(31, Math.max(1, parseInt(f.day, 10) || 1)), pay: String(f.pay || ""), start: f.start }));
+}
+function normalizeDB(d) { d.fixed = cleanFixed(d.fixed); d.fixedDone = Array.isArray(d.fixedDone) ? d.fixedDone.map(String) : []; return d; }
+function loadDB() { try { DB = JSON.parse(localStorage.getItem(LS_DATA)); } catch (e) { DB = null; } if (!validData(DB)) DB = defaultData(); normalizeDB(DB); }
+
+/* ---------- 고정지출 자동 입력 ---------- */
+const lastDay = (y, m) => new Date(y, m, 0).getDate();
+const fixedDate = (f, y, m) => `${ym(y, m)}-${pad(Math.min(f.day, lastDay(y, m)))}`;
+const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
+function applyFixed() {
+  const now = new Date(), endKey = ym(now.getFullYear(), now.getMonth() + 1), td = todayStr();
+  let added = 0;
+  DB.fixed.forEach(f => {
+    let y = +f.start.slice(0, 4), m = +f.start.slice(5, 7);
+    while (ym(y, m) <= endKey) {
+      const key = `${f.id}|${ym(y, m)}`, date = fixedDate(f, y, m);
+      if (date <= td && !DB.fixedDone.includes(key)) {
+        const id = DB.tx.reduce((mx, x) => Math.max(mx, x.id), 0) + 1;
+        DB.tx.push({ id, date, type: "지출", cat: f.cat, desc: f.name, amount: f.amount, pay: f.pay, memo: "", fixed: f.id });
+        DB.fixedDone.push(key); added++;
+      }
+      if (++m > 12) { m = 1; y++; }
+    }
+  });
+  if (added) saveDB();
+  return added;
+}
+function pendingFixed(y, m) {
+  const key = ym(y, m), td = todayStr();
+  return DB.fixed.filter(f => f.start <= key && !DB.fixedDone.includes(`${f.id}|${key}`) && fixedDate(f, y, m) > td);
+}
 function saveDB() { localStorage.setItem(LS_DATA, JSON.stringify(DB)); }
 
 const won = n => Math.round(n).toLocaleString("ko-KR");
@@ -339,9 +394,12 @@ function renderMonth() {
 
   $("txTable").innerHTML = txs.length ? `<tr><th>날짜</th><th>구분</th><th>카테고리</th><th>내용</th><th>금액</th><th>결제수단</th><th>메모</th><th></th></tr>` +
     txs.map(t => `<tr class="${t.type === "수입" ? "inc" : ""}"><td>${esc(t.date.slice(5))}</td><td>${esc(t.type)}</td><td>${esc(t.cat)}</td>
-      <td>${esc(t.desc)}</td><td class="n">${won(t.amount)}</td><td>${esc(t.pay)}</td><td>${esc(t.memo)}</td>
+      <td>${esc(t.desc)}${t.fixed ? `<span class="badge">고정</span>` : ""}</td><td class="n">${won(t.amount)}</td><td>${esc(t.pay)}</td><td>${esc(t.memo)}</td>
       <td style="white-space:nowrap"><button class="sm ghost" data-edit="${t.id}">수정</button> <button class="sm danger" data-del="${t.id}">삭제</button></td></tr>`).join("")
     : `<tr><td class="empty">이번 달 거래가 없어요. 위에서 입력해 보세요.</td></tr>`;
+  const pend = pendingFixed(curY, curM);
+  $("txPending").innerHTML = pend.length ? `<div class="pending">이번 달 예정된 고정지출 ${pend.length}건 · ${won(pend.reduce((a, f) => a + f.amount, 0))}원 (` +
+    pend.map(f => `${esc(f.name)} ${Math.min(f.day, lastDay(curY, curM))}일`).join(", ") + `) — 날짜가 되면 자동으로 입력돼요.</div>` : "";
 
   const rows = catList("지출", txs).map(name => {
     const spent = sum(txs.filter(t => t.type === "지출" && t.cat === name)), b = budgetOf(name);
@@ -441,19 +499,80 @@ $("yPrev").onclick = () => { curY--; renderYear(); };
 $("yNext").onclick = () => { curY++; renderYear(); };
 
 /* ---------- 설정 ---------- */
+const lines = s => [...new Set(s.split("\n").map(x => x.trim()).filter(Boolean))];
+const numOnly = s => parseInt(String(s || "").replace(/[^\d]/g, ""), 10) || 0;
+const fmtInput = e => { const v = e.target.value.replace(/[^\d]/g, ""); e.target.value = v ? Number(v).toLocaleString("ko-KR") : ""; };
+const uiExpNames = () => [...new Set([...document.querySelectorAll("#sExpList .ename")].map(i => i.value.trim()).filter(Boolean))];
+const uiPays = () => lines($("sPay").value);
+const opts = (list, sel, blank) => (blank !== undefined ? `<option value="">${blank}</option>` : "") +
+  list.map(v => `<option${v === sel ? " selected" : ""}>${esc(v)}</option>`).join("") +
+  (sel && !list.includes(sel) ? `<option selected>${esc(sel)}</option>` : "");
+
+function expRow(c = { name: "", budget: 0 }) {
+  return `<div class="erow"><input class="ename" placeholder="카테고리 이름" value="${esc(c.name)}">
+    <input class="ebud" placeholder="월 예산 (원)" inputmode="numeric" value="${c.budget ? won(c.budget) : ""}">
+    <button class="sm danger edel" type="button">삭제</button></div>`;
+}
+function fixRow(f) {
+  const now = new Date();
+  f = f || { id: "", name: "", cat: "", amount: 0, day: 1, pay: "", start: ym(now.getFullYear(), now.getMonth() + 1) };
+  const days = [...Array(31)].map((_, i) => `<option value="${i + 1}"${i + 1 === f.day ? " selected" : ""}>매달 ${i + 1}일</option>`).join("");
+  return `<div class="frow" data-id="${esc(f.id)}"><input class="fname" placeholder="내용 (예: 관리비)" value="${esc(f.name)}">
+    <select class="fcat">${opts(uiExpNames(), f.cat)}</select>
+    <input class="famt" placeholder="금액" inputmode="numeric" value="${f.amount ? won(f.amount) : ""}">
+    <select class="fday" title="31일로 정하면 짧은 달은 말일에 입력돼요">${days}</select>
+    <select class="fpay">${opts(uiPays(), f.pay, "결제수단(선택)")}</select>
+    <input class="fstart" type="month" value="${esc(f.start)}" title="이 달부터 적용">
+    <button class="sm danger fdel" type="button">삭제</button></div>`;
+}
+function refreshFixedSelects() {
+  const names = uiExpNames(), pays = uiPays();
+  document.querySelectorAll("#sFixList .frow").forEach(r => {
+    const c = r.querySelector(".fcat"), p = r.querySelector(".fpay");
+    c.innerHTML = opts(names, c.value); p.innerHTML = opts(pays, p.value, "결제수단(선택)");
+  });
+}
 function renderSettings() {
   $("sInc").value = DB.settings.incomeCats.join("\n");
-  $("sExp").value = DB.settings.expenseCats.map(c => `${c.name},${c.budget || 0}`).join("\n");
   $("sPay").value = DB.settings.payments.join("\n");
+  $("sExpList").innerHTML = `<div class="erow lhead"><div>카테고리 이름</div><div>월 예산 (원)</div><div></div></div>` + DB.settings.expenseCats.map(expRow).join("");
+  $("sFixList").innerHTML = `<div class="frow lhead"><div>내용</div><div>카테고리</div><div>금액</div><div>날짜</div><div>결제수단</div><div>시작 월</div><div></div></div>` +
+    (DB.fixed.length ? DB.fixed.map(fixRow).join("") : "");
 }
-const lines = s => [...new Set(s.split("\n").map(x => x.trim()).filter(Boolean))];
-$("sSave").onclick = () => {
-  const inc = lines($("sInc").value), pay = lines($("sPay").value);
-  const exp = lines($("sExp").value).map(l => { const i = l.lastIndexOf(","); const name = (i > 0 ? l.slice(0, i) : l).trim(); const b = i > 0 ? parseInt(l.slice(i + 1).replace(/[^\d]/g, ""), 10) || 0 : 0; return { name, budget: b }; }).filter(c => c.name);
+$("sExpAdd").onclick = () => { $("sExpList").insertAdjacentHTML("beforeend", expRow()); const r = $("sExpList").lastElementChild; r.querySelector(".ename").focus(); };
+$("sFixAdd").onclick = () => { $("sFixList").insertAdjacentHTML("beforeend", fixRow()); $("sFixList").lastElementChild.querySelector(".fname").focus(); };
+$("sExpList").addEventListener("input", e => { if (e.target.classList.contains("ebud")) fmtInput(e); });
+$("sExpList").addEventListener("change", e => { if (e.target.classList.contains("ename")) refreshFixedSelects(); });
+$("sExpList").addEventListener("click", e => { if (e.target.classList.contains("edel")) { e.target.closest(".erow").remove(); refreshFixedSelects(); } });
+$("sFixList").addEventListener("input", e => { if (e.target.classList.contains("famt")) fmtInput(e); });
+$("sFixList").addEventListener("click", e => { if (e.target.classList.contains("fdel") && confirm("이 고정지출을 삭제할까요? (이미 입력된 내역은 남아 있어요)")) e.target.closest(".frow").remove(); });
+$("sPay").addEventListener("change", refreshFixedSelects);
+
+function saveSettings() {
+  const inc = lines($("sInc").value), pay = uiPays();
+  const exp = [], seen = new Set();
+  document.querySelectorAll("#sExpList .erow:not(.lhead)").forEach(r => {
+    const name = r.querySelector(".ename").value.trim();
+    if (name && !seen.has(name)) { seen.add(name); exp.push({ name, budget: numOnly(r.querySelector(".ebud").value) }); }
+  });
   if (!inc.length || !exp.length) return alert("수입·지출 카테고리를 하나 이상 입력해 주세요.");
+  const fixed = [];
+  for (const r of document.querySelectorAll("#sFixList .frow:not(.lhead)")) {
+    const name = r.querySelector(".fname").value.trim(), amount = numOnly(r.querySelector(".famt").value), start = r.querySelector(".fstart").value;
+    if (!name && !amount) continue;
+    if (!name || !amount) return alert("고정지출의 내용과 금액을 모두 입력해 주세요.");
+    if (!/^\d{4}-\d{2}$/.test(start)) return alert(`'${name}'의 시작 월을 입력해 주세요.`);
+    fixed.push({ id: r.dataset.id || Math.random().toString(36).slice(2, 9), name, cat: r.querySelector(".fcat").value, amount,
+      day: +r.querySelector(".fday").value, pay: r.querySelector(".fpay").value, start });
+  }
   DB.settings = { incomeCats: inc, expenseCats: exp, payments: pay };
-  saveDB(); renderSettings(); alert("저장했어요.");
-};
+  DB.fixed = cleanFixed(fixed);
+  saveDB();
+  const n = applyFixed();
+  renderSettings();
+  alert(n ? `저장했어요. 지난 날짜의 고정지출 ${n}건을 거래 내역에 넣었어요.` : "저장했어요.");
+}
+document.querySelectorAll(".sSave").forEach(b => b.onclick = saveSettings);
 function download(name, text, type) {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click();
@@ -468,9 +587,9 @@ $("importFile").onchange = async e => {
     const d = JSON.parse(await f.text());
     if (!validData(d)) throw new Error();
     d.tx = d.tx.filter(t => t && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && +t.amount > 0)
-      .map((t, i) => ({ id: i + 1, date: t.date, type: t.type === "수입" ? "수입" : "지출", cat: String(t.cat || ""), desc: String(t.desc || ""), amount: Math.round(+t.amount), pay: String(t.pay || ""), memo: String(t.memo || "") }));
+      .map((t, i) => ({ id: i + 1, date: t.date, type: t.type === "수입" ? "수입" : "지출", cat: String(t.cat || ""), desc: String(t.desc || ""), amount: Math.round(+t.amount), pay: String(t.pay || ""), memo: String(t.memo || ""), ...(t.fixed ? { fixed: String(t.fixed) } : {}) }));
     if (!confirm(`백업 파일의 거래 ${d.tx.length}건으로 현재 데이터를 바꿀까요?`)) return;
-    DB = d; saveDB(); renderSettings(); alert("불러왔어요.");
+    DB = normalizeDB(d); saveDB(); renderSettings(); alert("불러왔어요.");
   } catch (err) { alert("올바른 백업 파일이 아니에요."); }
 };
 $("bCsv").onclick = () => {
@@ -495,7 +614,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab
 function startApp(id) {
   $("gate").classList.add("hidden"); $("app").classList.remove("hidden");
   $("licId").textContent = id;
-  loadDB();
+  loadDB(); applyFixed();
   const now = new Date(); curY = now.getFullYear(); curM = now.getMonth() + 1;
   showTab("month");
 }
