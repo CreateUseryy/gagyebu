@@ -1,0 +1,1 @@
+window.LICENSE_PUBLIC_KEY = "ebf6a4aacc1d173cadbf70c81a7de06c6daebd49e5b34ad405cbe1ac0b020a7c";
