@@ -81,6 +81,18 @@
     .bars .row { grid-template-columns:80px 1fr; }
     .bars .row .t { grid-column:1 / -1; text-align:right; }
   }
+  /* 무료판 */
+  #freeBox { margin-top:22px; padding-top:16px; border-top:1px solid #e3e7ee; }
+  #freeBox .or { font-size:13px; color:#888; margin-bottom:8px; }
+  #freeBox #freeBtn { width:100%; }
+  #freeBox .cmp { width:100%; border-collapse:collapse; margin:14px 0 8px; font-size:12.5px; }
+  #freeBox .cmp th, #freeBox .cmp td { border-bottom:1px solid #eef0f4; padding:5px 4px; text-align:center; }
+  #freeBox .cmp td:first-child { text-align:left; color:#555; }
+  #freeBox .fnote { font-size:12px; color:#888; margin:6px 0 0; }
+  #freeBox a, #freeBar a { color:#2F5597; }
+  #freeBar { max-width:1100px; margin:10px auto 0; padding:8px 14px; background:#fff8e6; border:1px solid #f0dca8; border-radius:8px; font-size:13.5px; display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  #freeBar.hidden { display:none; }
+  #freeBar button { padding:4px 10px; font-size:13px; }
 </style>
 </head>
 <body>
@@ -93,6 +105,19 @@
     <input id="keyInput" placeholder="라이선스 키 붙여넣기" autocomplete="off" spellcheck="false">
     <button id="keyBtn">확인</button>
     <div id="gateMsg"></div>
+    <div id="freeBox">
+      <div class="or">키가 없나요?</div>
+      <button class="ghost" id="freeBtn">무료판으로 먼저 써 보기</button>
+      <table class="cmp">
+        <tr><th></th><th>무료판</th><th>정식판</th></tr>
+        <tr><td>거래 입력</td><td>50건까지</td><td>무제한</td></tr>
+        <tr><td>월별 화면 · 예산 경고 · 고정지출</td><td>○</td><td>○</td></tr>
+        <tr><td>백업 · 불러오기</td><td>○</td><td>○</td></tr>
+        <tr><td>연간 요약 · 차트</td><td>-</td><td>○</td></tr>
+        <tr><td>엑셀용 CSV</td><td>-</td><td>○</td></tr>
+      </table>
+      <p class="fnote">무료판에서 입력한 내용은 정식판 키를 넣어도 그대로 이어져요.<br><a href="https://kmong.com/gig/898744" target="_blank" rel="noopener">정식판 구매 안내 (5,000원) ↗</a></p>
+    </div>
   </div>
 </div>
 
@@ -106,6 +131,9 @@
       <button data-tab="settings">설정</button>
     </div>
   </header>
+  <div id="freeBar" class="hidden">무료판 사용 중 · 거래 <b id="freeCnt">0</b>/50건
+    <button class="ghost" id="freeKey">라이선스 키 입력</button>
+    <a href="https://kmong.com/gig/898744" target="_blank" rel="noopener">정식판 구매 안내 ↗</a></div>
   <main>
     <!-- 월별 -->
     <section id="tab-month">
@@ -308,7 +336,7 @@ async function lockCheck(id) {
   try { const j = await lockCall("check", { p: LOCK_P, id, token: t }); return j.ok ? "ok" : (j.reason || "moved"); }
   catch (e) { return "ok"; } /* 서버 연결 실패 시에는 잠그지 않음 */
 }
-function lockOut(msg) { $("keyInput").value = localStorage.getItem(LS_LIC) || ""; showGate(msg); }
+function lockOut(msg) { $("keyInput").value = localStorage.getItem(LS_LIC) || ""; showGate(msg); $("freeBox").classList.add("hidden"); }
 function lockWatch(id) {
   lockId = id;
   const run = async () => {
@@ -331,16 +359,36 @@ async function submitKey() {
   const a = await lockActivate(r.key);
   $("keyBtn").disabled = false; $("gateMsg").style.color = "";
   if (!a.ok) { $("gateMsg").textContent = a.msg; return; }
-  localStorage.setItem(LS_LIC, r.key);
+  localStorage.setItem(LS_LIC, r.key); localStorage.removeItem(LS_FREE);
   if (appStarted) { location.reload(); return; }
   appStarted = true; lastLockCheck = Date.now(); lockWatch(r.id); startApp(r.id);
 }
 $("keyBtn").onclick = submitKey;
 $("keyInput").addEventListener("keydown", e => { if (e.key === "Enter") submitKey(); });
 
+/* ---- 무료판: 키 없이 기능 제한으로 사용 (데이터는 정식판과 같은 저장소) ---- */
+const LS_FREE = "gb_free_v1", FREE_MAX = 50, BUY_URL = "https://kmong.com/gig/898744";
+let FREE = false;
+const freeCount = () => DB ? DB.tx.filter(t => !t.fixed).length : 0;
+function updateFreeUI() {
+  $("freeBar").classList.toggle("hidden", !FREE);
+  $("bLogout").classList.toggle("hidden", FREE);
+  if (FREE) $("freeCnt").textContent = freeCount();
+}
+function upsell(msg) {
+  if (confirm(msg + "\n\n정식판(5,000원) 구매 안내 페이지를 열까요?\n이미 키가 있다면 [취소] 후 위쪽 [라이선스 키 입력]을 눌러 주세요.")) window.open(BUY_URL, "_blank", "noopener");
+}
+function startFree() { FREE = true; appStarted = true; startApp("무료판 (라이선스 없음)"); }
+$("freeBtn").onclick = () => {
+  localStorage.setItem(LS_FREE, "1");
+  if (appStarted) { $("gate").classList.add("hidden"); $("app").classList.remove("hidden"); return; }
+  startFree();
+};
+$("freeKey").onclick = () => { $("keyInput").value = ""; showGate(""); };
+
 async function boot() {
   const k = localStorage.getItem(LS_LIC);
-  if (!k) return showGate("");
+  if (!k) return localStorage.getItem(LS_FREE) ? startFree() : showGate("");
   const r = await checkLicense(k);
   if (r.ok) {
     const s = await lockCheck(r.id);
@@ -468,10 +516,11 @@ function saveTx() {
   const date = $("fDate").value, amount = parseInt(($("fAmt").value || "").replace(/[^\d]/g, ""), 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return alert("날짜를 입력해 주세요.");
   if (!amount || amount <= 0) return alert("금액을 입력해 주세요.");
+  if (FREE && editingId === null && freeCount() >= FREE_MAX) return upsell(`무료판은 거래를 ${FREE_MAX}건까지 입력할 수 있어요. (지금 ${freeCount()}건)\n정식판 키를 넣으면 지금까지 입력한 내용 그대로 무제한으로 이어서 쓸 수 있어요.`);
   const t = { date, type: $("fType").value, cat: $("fCat").value, desc: $("fDesc").value.trim(), amount, pay: $("fPay").value, memo: $("fMemo").value.trim() };
   if (editingId !== null) { Object.assign(DB.tx.find(x => x.id === editingId), t); }
   else { t.id = DB.tx.reduce((m, x) => Math.max(m, x.id), 0) + 1; DB.tx.push(t); }
-  saveDB();
+  saveDB(); updateFreeUI();
   curY = +date.slice(0, 4); curM = +date.slice(5, 7);
   resetForm(); renderMonth();
   $("fDesc").focus();
@@ -642,11 +691,13 @@ $("importFile").onchange = async e => {
     if (!validData(d)) throw new Error();
     d.tx = d.tx.filter(t => t && /^\d{4}-\d{2}-\d{2}$/.test(t.date) && +t.amount > 0)
       .map((t, i) => ({ id: i + 1, date: t.date, type: t.type === "수입" ? "수입" : "지출", cat: String(t.cat || ""), desc: String(t.desc || ""), amount: Math.round(+t.amount), pay: String(t.pay || ""), memo: String(t.memo || ""), ...(t.fixed ? { fixed: String(t.fixed) } : {}) }));
+    if (FREE && d.tx.filter(t => !t.fixed).length > FREE_MAX) return upsell(`이 백업 파일에는 거래가 ${FREE_MAX}건보다 많아서 무료판에서는 불러올 수 없어요.`);
     if (!confirm(`백업 파일의 거래 ${d.tx.length}건으로 현재 데이터를 바꿀까요?`)) return;
-    DB = normalizeDB(d); saveDB(); renderSettings(); alert("불러왔어요.");
+    DB = normalizeDB(d); saveDB(); renderSettings(); updateFreeUI(); alert("불러왔어요.");
   } catch (err) { alert("올바른 백업 파일이 아니에요."); }
 };
 $("bCsv").onclick = () => {
+  if (FREE) return upsell("엑셀용 CSV 받기는 정식판 기능이에요.");
   const q = s => `"${String(s ?? "").replace(/"/g, '""')}"`;
   const rows = [["날짜", "구분", "카테고리", "내용", "금액", "결제수단", "메모"]].concat(
     [...DB.tx].sort((a, b) => a.date.localeCompare(b.date)).map(t => [t.date, t.type, t.cat, t.desc, t.amount, t.pay, t.memo]));
@@ -657,6 +708,7 @@ $("bReset").onclick = () => { if (confirm("모든 거래 데이터를 삭제할�
 
 /* ---------- 탭 & 시작 ---------- */
 function showTab(name) {
+  if (name === "year" && FREE) return upsell("연간 요약 · 차트는 정식판 기능이에요.");
   document.querySelectorAll(".tabs button").forEach(b => b.classList.toggle("on", b.dataset.tab === name));
   ["month", "year", "settings"].forEach(n => $("tab-" + n).classList.toggle("hidden", n !== name));
   if (name === "month") { resetForm(); renderMonth(); }
@@ -668,7 +720,7 @@ document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => showTab
 function startApp(id) {
   $("gate").classList.add("hidden"); $("app").classList.remove("hidden");
   $("licId").textContent = id;
-  loadDB(); applyFixed();
+  loadDB(); applyFixed(); updateFreeUI();
   const now = new Date(); curY = now.getFullYear(); curM = now.getMonth() + 1;
   showTab("month");
 }
